@@ -133,3 +133,16 @@ test('exclude preserves the shop while reject removes only an orphan', async () 
     } finally { await database.close(); }
   }
 });
+
+test('rejecting the last mention of a merge target keeps the hidden shop and its redirects', async () => {
+  const { app, database, admin } = await fixture();
+  try {
+    await database.execute("INSERT INTO shop_redirects(source_shop_id,target_shop_id,reason,created_at) VALUES(900,31,'merge',$1)", [new Date().toISOString()]);
+    const source = (await database.query('SELECT * FROM shop_mentions WHERE shop_id=31', mentionRecord))[0]; assert.ok(source);
+    const response = await app.request(`/api/admin/reviews/${source.id}/decision`, { method: 'POST', headers: { ...headers(admin), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reject', expected_version: 1, shop_version: 1 }) });
+    assert.equal(response.status, 200);
+    const mention = (await database.query('SELECT * FROM shop_mentions WHERE id=$1', mentionRecord, [source.id]))[0]; assert.equal(mention?.review_status, 'rejected'); assert.equal(mention?.shop_id, null);
+    assert.equal((await database.query('SELECT * FROM shops WHERE id=31', shopRecord)).length, 1);
+    assert.equal((await database.query('SELECT source_shop_id AS id FROM shop_redirects WHERE target_shop_id=31', z.object({ id: z.number() }))).length, 1);
+  } finally { await database.close(); }
+});
