@@ -102,3 +102,16 @@ test('review audit covers unlinked mentions and redacts signed URLs and CSV form
     assert.equal(last?.[header.indexOf('shop.id')], ''); assert.equal(last?.[header.indexOf('shop.is_public')], 'false'); assert.ok(last?.[header.indexOf('message.content')]?.startsWith("' =FORMULA"));
   } finally { await database.close(); }
 });
+
+test('review groups count open mentions outside the page and closed mentions keep their candidates', async () => {
+  const { app, database, admin } = await fixture();
+  try {
+    await database.execute("UPDATE shop_mentions SET review_status='pending' WHERE id=30");
+    for (const id of [1, 30, 31]) await database.execute("INSERT INTO resolution_candidates(mention_id,rank,name,external_source,external_id,provenance,is_verified,name_similarity_milli,is_strong_match,created_at) VALUES($1,1,$2,'tabelog','13000001','web_search',$3,1000,$3,$4)", [id, '店舗' + id, true, new Date().toISOString()]);
+    const page = reviewsSchema.parse(await (await app.request('/api/admin/reviews?limit=1', { headers: headers(admin) })).json());
+    assert.equal(page.items[0]?.id, 30); assert.equal(page.items[0]?.review_group_count, 2); assert.equal(page.items[0]?.candidates.length, 1);
+    const detail = async (id: number) => reviewSchema.parse(await (await app.request('/api/admin/reviews/' + id, { headers: headers(admin) })).json());
+    assert.equal((await detail(31)).review_group_count, 2);
+    const closed = await detail(1); assert.equal(closed.review_status, 'approved'); assert.equal(closed.candidates.length, 1);
+  } finally { await database.close(); }
+});
