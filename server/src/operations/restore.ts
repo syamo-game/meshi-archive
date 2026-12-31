@@ -52,13 +52,15 @@ export function restoredAssets(payload: DiscordPayload): AssetInput[] {
   for (const attachment of payload.attachments) rows.push({ kind: attachment.content_type?.startsWith('image/') ? 'image' : 'attachment', url: attachment.url, title: attachment.filename, description: attachment.description, mime_type: attachment.content_type });
   return [...new Map(rows.map(row => [JSON.stringify(row), row])).values()];
 }
+// First line of the text that ingestion adds after the Discord text.
+const addedText = /^\[(?:Embed (?:Author|URL|Title|Description)\]|Embed Field: |Attachment\]|X Post Full Text\]|Empty Discord message\])/;
 export async function saveRestoreOutcome(connection: Executor, messageId: string, outcome: FetchOutcome, latency: number): Promise<void> {
   const now = new Date().toISOString();
   if (outcome.payload) {
     const payload = outcome.payload; const raw = payload.content.trim();
     // The saved body also holds embed and X text. Keep it while the Discord text it starts with is unchanged.
     const saved = (await connection.query('SELECT content FROM messages WHERE message_id=$1', z.object({ content: z.string().nullable() }), [messageId]))[0]?.content ?? null;
-    const content = saved !== null && (raw ? saved === raw || saved.startsWith(raw + '\n') : saved.startsWith('[')) ? saved : payload.content;
+    const content = saved !== null && (saved === raw || addedText.test(raw ? saved.startsWith(raw + '\n') ? saved.slice(raw.length + 1) : '' : saved)) ? saved : payload.content;
     await connection.execute('UPDATE messages SET channel_id=$1,content=$2,source_created_at=$3,fetch_error=NULL WHERE message_id=$4', [payload.channel_id, content, payload.timestamp, messageId]);
     for (const row of restoredAssets(payload)) {
       const previous = (await connection.query('SELECT * FROM source_assets WHERE message_id=$1 AND kind=$2 AND url=$3', assetRecord, [messageId, row.kind, row.url]))[0];

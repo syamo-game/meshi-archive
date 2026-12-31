@@ -33,6 +33,9 @@ test('source restoration keeps saved embed text until the Discord text changes',
       { saved: '食べた\n' + embed, discord: '食べ', expected: '食べ' },
       { saved: embed, discord: '', expected: embed },
       { saved: '食べた', discord: '', expected: '' },
+      { saved: '食べた\n最高', discord: '食べた', expected: '食べた' },
+      { saved: '食べた\n最高\n' + embed, discord: '食べた', expected: '食べた' },
+      { saved: '[閉店] 食堂', discord: '', expected: '' },
       { saved: null, discord: '食べた', expected: '食べた' },
     ];
     for (const item of cases) {
