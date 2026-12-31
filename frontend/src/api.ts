@@ -18,7 +18,7 @@ async function complete<T>(url: string, init: RequestInit, read: boolean, step: 
   catch (error) {
     if (init.signal?.aborted || error instanceof SyntaxError) throw error;
     console.error('API request did not complete', { url, method: init.method ?? 'GET', error });
-    throw new ApiError(read ? '通信できませんでした。接続を確認して、もう一度お試しください。' : '通信が途切れました。保存されている場合があるため、再読み込みして確認してください。', 0);
+    throw new ApiError(read ? '通信できませんでした。接続を確認して、もう一度お試しください。' : '通信が途切れました。保存できたか確認できません。入力内容を控えてから、最新情報を確認してください。', 0);
   }
 }
 export async function api<T>(url: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
@@ -26,8 +26,16 @@ export async function api<T>(url: string, schema: z.ZodType<T>, init: RequestIni
   headers.set('Accept', 'application/json');
   if (init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken);
   const read = !init.method || init.method === 'GET';
-  const signal = AbortSignal.any([...(init.signal ? [init.signal] : []), ...(read ? [AbortSignal.timeout(readTimeout)] : [])]);
-  const response = await complete(url, init, read, () => fetch(url, { ...init, headers, signal, credentials: 'same-origin', redirect: 'error' }));
+  // AbortSignal.any is missing in some browsers the build supports, so join the two reasons to stop by hand.
+  const controller = new AbortController(); const stop = (): void => controller.abort();
+  if (init.signal?.aborted) stop();
+  init.signal?.addEventListener('abort', stop, { once: true });
+  const timer = read ? window.setTimeout(stop, readTimeout) : undefined;
+  try { return await receive(url, schema, init, read, { ...init, headers, signal: controller.signal, credentials: 'same-origin', redirect: 'error' }); }
+  finally { window.clearTimeout(timer); init.signal?.removeEventListener('abort', stop); }
+}
+async function receive<T>(url: string, schema: z.ZodType<T>, init: RequestInit, read: boolean, request: RequestInit): Promise<T> {
+  const response = await complete(url, init, read, () => fetch(url, request));
   if (!response.headers.get('content-type')?.includes('application/json')) {
     console.error('API returned a non-JSON response', { url, status: response.status });
     throw new ApiError('応答を読み込めませんでした。画面を再読み込みしてください。', response.status);
