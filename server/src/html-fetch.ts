@@ -17,9 +17,16 @@ export async function fetchHtmlDocument(value: string, signal?: AbortSignal): Pr
 }
 // A page with an unknown charset is one unreadable page, so callers can log it and go on with the post.
 export function decodeHtml(bytes: Uint8Array, type: string, url: string): string {
-  const charset = /charset\s*=\s*["']?([^;\s"']+)/i.exec(type)?.[1] ?? 'utf-8';
+  const charset = /charset\s*=\s*["']?([^;\s"']+)/i.exec(type)?.[1] ?? metaCharset(bytes) ?? 'utf-8';
   try { return new TextDecoder(charset).decode(bytes); }
   catch (error) { throw new HtmlFetchError(`HTML charset is not supported: host=${new URL(url).hostname} charset=${charset}`, { cause: error }); }
+}
+// Browsers also read the charset from <meta> near the top of the page, and ignore a name they do not know.
+function metaCharset(bytes: Uint8Array): string | null {
+  const label = /<meta\b[^>]*?charset\s*=\s*["']?([^;\s"'\/>]+)/i.exec(Buffer.from(bytes.subarray(0, 1024)).toString('latin1'))?.[1];
+  if (!label) return null;
+  try { const name = new TextDecoder(label).encoding; return name.startsWith('utf-16') ? 'utf-8' : name; }
+  catch (error) { console.warn('Unknown page charset in <meta> ignored', { label, error }); return null; }
 }
 // Same public-network checks as HTML pages, for an image on any public host (for example a shop page's og:image).
 export async function fetchPublicImage(value: string, signal?: AbortSignal): Promise<{ bytes: Buffer; final_url: string }> {
