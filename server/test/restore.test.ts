@@ -46,3 +46,22 @@ test('source restoration keeps saved embed text until the Discord text changes',
     }
   } finally { await database.close(); }
 });
+
+
+test('a temporary restore failure keeps approvals and only records the failed run', async () => {
+  const { database } = await fixture();
+  try {
+    const id = '90000000000000001';
+    await database.execute("UPDATE shop_mentions SET review_status='approved' WHERE message_id=$1", [id]);
+    const state = async () => ({ mentions: await database.query('SELECT * FROM shop_mentions WHERE message_id=$1 ORDER BY id', mentionRecord, [id]), message: await database.query('SELECT content,fetch_error FROM messages WHERE message_id=$1', z.object({ content: z.string().nullable(), fetch_error: z.string().nullable() }), [id]) });
+    const before = await state(); assert.equal(before.mentions[0]?.review_status, 'approved');
+    for (const status of [503, 429, 200, null]) {
+      await database.transaction(connection => saveRestoreOutcome(connection, id, { payload: null, error: `stage=discord_fetch http_status=${status}`, http_status: status }, 1));
+      assert.deepEqual(await state(), before, String(status));
+    }
+    const runs = await database.query("SELECT status,error FROM processing_runs WHERE message_id=$1 AND stage='discord_restore' ORDER BY id", z.object({ status: z.string(), error: z.string().nullable() }), [id]);
+    assert.equal(runs.length, 4); assert.ok(runs.every(run => run.status === 'failed' && run.error?.includes('http_status=')));
+    await database.transaction(connection => saveRestoreOutcome(connection, id, { payload: null, error: 'source_unavailable http_status=403', http_status: 403 }, 1));
+    const after = await state(); assert.equal(after.mentions[0]?.review_status, 'pending'); assert.match(after.message[0]?.fetch_error ?? '', /403/);
+  } finally { await database.close(); }
+});
