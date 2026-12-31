@@ -23,3 +23,23 @@ test('source restoration preserves extracted text and review history, and record
     assert.deepEqual((await database.query('SELECT status FROM processing_runs WHERE message_id=$1 ORDER BY id', z.object({ status: z.string() }), [id])).map(row => row.status), ['succeeded', 'failed']);
   } finally { await database.close(); }
 });
+test('source restoration keeps saved embed text until the Discord text changes', async () => {
+  const { database } = await fixture();
+  try {
+    const id = '90000000000000001'; const embed = '[Embed Title] 店舗情報\n[X Post Full Text] id=1\n全文';
+    const cases = [
+      { saved: '食べた\n' + embed, discord: '食べた ', expected: '食べた\n' + embed },
+      { saved: '食べた\n' + embed, discord: '編集後', expected: '編集後' },
+      { saved: '食べた\n' + embed, discord: '食べ', expected: '食べ' },
+      { saved: embed, discord: '', expected: embed },
+      { saved: '食べた', discord: '', expected: '' },
+      { saved: null, discord: '食べた', expected: '食べた' },
+    ];
+    for (const item of cases) {
+      await database.execute('UPDATE messages SET content=$1 WHERE message_id=$2', [item.saved, id]);
+      const payload = discordPayloadSchema.parse({ id, channel_id: '123456789012345678', content: item.discord, timestamp: new Date().toISOString(), embeds: [], attachments: [] });
+      await database.transaction(connection => saveRestoreOutcome(connection, id, { payload, error: null, http_status: 200 }, 1));
+      assert.equal((await database.query('SELECT content FROM messages WHERE message_id=$1', z.object({ content: z.string().nullable() }), [id]))[0]?.content, item.expected);
+    }
+  } finally { await database.close(); }
+});

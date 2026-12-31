@@ -55,8 +55,11 @@ export function restoredAssets(payload: DiscordPayload): AssetInput[] {
 export async function saveRestoreOutcome(connection: Executor, messageId: string, outcome: FetchOutcome, latency: number): Promise<void> {
   const now = new Date().toISOString();
   if (outcome.payload) {
-    const payload = outcome.payload;
-    await connection.execute('UPDATE messages SET channel_id=$1,content=$2,source_created_at=$3,fetch_error=NULL WHERE message_id=$4', [payload.channel_id, payload.content, payload.timestamp, messageId]);
+    const payload = outcome.payload; const raw = payload.content.trim();
+    // The saved body also holds embed and X text. Keep it while the Discord text it starts with is unchanged.
+    const saved = (await connection.query('SELECT content FROM messages WHERE message_id=$1', z.object({ content: z.string().nullable() }), [messageId]))[0]?.content ?? null;
+    const content = saved !== null && (raw ? saved === raw || saved.startsWith(raw + '\n') : saved.startsWith('[')) ? saved : payload.content;
+    await connection.execute('UPDATE messages SET channel_id=$1,content=$2,source_created_at=$3,fetch_error=NULL WHERE message_id=$4', [payload.channel_id, content, payload.timestamp, messageId]);
     for (const row of restoredAssets(payload)) {
       const previous = (await connection.query('SELECT * FROM source_assets WHERE message_id=$1 AND kind=$2 AND url=$3', assetRecord, [messageId, row.kind, row.url]))[0];
       const identity = sourceAssetIdentity(row.url); const normalized = identity?.normalized_url ?? row.url;
