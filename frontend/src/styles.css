@@ -25,7 +25,6 @@
   --glass-edge: color-mix(in srgb, var(--white) 88%, var(--clear));
   --shadow: color-mix(in srgb, var(--ink) 7%, var(--clear));
   --glass-shadow: 0 4px 18px var(--shadow), inset 0 1px 0 var(--white);
-  --focus-ring: color-mix(in srgb, var(--action) 20%, var(--clear));
   font-family: 'Meshi Noto Sans JP';
   color: var(--ink);
   background: var(--canvas);
@@ -45,7 +44,6 @@ button, a, select { touch-action: manipulation; -webkit-tap-highlight-color: var
 /* The logo is not a text link, so skip the hover underline. */
 .brand:hover { text-decoration: none; }
 .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; color: var(--ink); }
-.brand-mark img { display: block; width: 32px; height: 32px; object-fit: contain; }
 .main-shell { max-width: 1200px; margin: auto; padding: 16px 40px 32px; }
 .map-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; border-radius: 24px; background: var(--surface); border: 0; box-shadow: none; font-weight: 500; }
 .filter-count { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--white); background: var(--action); font-size: 10px; }
@@ -144,7 +142,6 @@ body:has(dialog[open]) { overflow: hidden; }
   .detail-sheet .sheet-layout > * { flex: 1 1 auto; }
   .detail-image { height: 225px; }
   .detail-info { padding: 16px var(--panel-inset); }
-  .detail-footer { padding: 8px var(--panel-inset) calc(8px + env(safe-area-inset-bottom)); gap: 12px; }
   .skeleton-inner { padding: 0 22px; }
   .skeleton-header { height: 64px; }
   .sk-search { margin-top: 12px; height: 60px; border-radius: 20px; }
@@ -162,7 +159,6 @@ body:has(dialog[open]) { overflow: hidden; }
   .sk-photo { width: 40%; }
   .title-button { font-size: 15px; }
   .map-link { font-size: 12px; padding: 0 6px; }
-  .detail-footer { gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -179,7 +175,6 @@ body:has(dialog[open]) { overflow: hidden; }
 .detail-source { padding-inline: 18px; border-radius: 12px; }
 .detail-links { margin-top: 4px; }
 .detail-saved { margin-bottom: 12px; }
-.detail-facts { margin-top: 12px; }
 @media (max-width: 359px) { .card-actions { gap: 6px; } .source-link { padding-inline: 6px; font-size: 12px; } }
 
 .site-header { position: sticky; top: 0; z-index: 40; background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%); }
@@ -232,12 +227,8 @@ body:has(dialog[open]) { overflow: hidden; }
 .detail-info>:nth-child(2){animation-delay:.05s}.detail-info>:nth-child(3){animation-delay:.1s}.detail-info>:nth-child(4){animation-delay:.15s}.detail-info>:nth-child(5){animation-delay:.2s}
 .skeleton-card:nth-child(2){animation-delay:.05s!important}.skeleton-card:nth-child(3){animation-delay:.1s!important}
 @keyframes backdrop-in{from{opacity:0}to{opacity:1}}
-@keyframes backdrop-out{from{opacity:1}to{opacity:0}}
 @keyframes detail-photo-in{from{opacity:.4;scale:1.035}to{opacity:1;scale:1}}
 @keyframes detail-copy-in{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}
-@keyframes chip-in{from{opacity:0;scale:.87;translate:0 5px}to{opacity:1;scale:1;translate:0 0}}
-@keyframes check-in{from{stroke-dashoffset:25;scale:.8}to{stroke-dashoffset:0;scale:1}}
-@keyframes skeleton-in{from{opacity:0;translate:0 10px}to{opacity:1;translate:0 0}}
 @media(hover:none){.place-card:hover{translate:none}.place-card:hover .card-image{transform:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.place-card:hover{translate:none}}
 .map-link:active, .source-link:active {background:var(--surface);box-shadow:none}

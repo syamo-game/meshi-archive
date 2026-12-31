@@ -3,7 +3,3 @@ export class AppError extends Error {
     super(message);
   }
 }
-
-export function failureMessage(error: object | string | number | boolean | null | undefined): string {
-  return error instanceof Error ? error.message : String(error);
-}
