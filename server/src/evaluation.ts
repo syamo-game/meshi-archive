@@ -116,7 +116,7 @@ export class MessageEvaluator {
       console.error('Message evaluation failed', { messageId: id, error });
       journal.failure(id, 'evaluation_pipeline', error instanceof Error ? error : new Error(String(error)));
       try {
-        await this.database.transaction(async connection => { await lockEvaluation(connection, id, expected); await connection.execute("UPDATE messages SET processing_status='failed' WHERE message_id=$1", [id]); await journal.persist(connection); });
+        await this.database.transaction(async connection => { await lockEvaluation(connection, id, expected); await journal.persist(connection); });
       } catch (failure) {
         if (failure instanceof EvaluationChanged) return this.skip(id, failure.message, journal);
         throw new AggregateError([error, failure], `Evaluation and journal persistence failed: message_id=${id}`);
