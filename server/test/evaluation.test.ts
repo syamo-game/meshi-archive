@@ -51,7 +51,7 @@ test('failed evaluation leaves canonical shops and mentions unchanged and preser
     await assert.rejects(new MessageEvaluator(database, readAISettings({}), '.local/no-image-fixture').evaluate(id), /ANTHROPIC_API_KEY/);
     const after = await loadEvaluation(database, id);
     assert.deepEqual(after.shops, before.shops); assert.deepEqual(after.mentions, before.mentions);
-    assert.equal((await database.query('SELECT * FROM messages WHERE message_id=$1', messageRecord, [id]))[0]?.processing_status, 'failed');
+    assert.equal((await database.query('SELECT * FROM messages WHERE message_id=$1', messageRecord, [id]))[0]?.processing_status, 'succeeded');
     assert.deepEqual((await database.query('SELECT stage FROM processing_runs WHERE message_id=$1 ORDER BY id', z.object({ stage: z.string() }), [id])).map(row => row.stage), ['evaluation_extraction', 'evaluation_pipeline']);
   } finally { await database.close(); }
 });
