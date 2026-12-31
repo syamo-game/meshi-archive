@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { fetchHtmlDocument } from '../src/html-fetch.js';
+import { decodeHtml, fetchHtmlDocument, HtmlFetchError } from '../src/html-fetch.js';
 import { extractRestaurantPageEvidence, provePageCandidate, provePageCandidateByStreet, streetAddress } from '../src/page-evidence.js';
 import { identitySchema } from '../src/resolution.js';
 
@@ -40,4 +40,18 @@ test('street-address proof accepts name variants on one address and rejects othe
 });
 test('HTML retrieval blocks unsafe schemes, credentials and loopback addresses before connecting', async () => {
   for (const value of ['file:///etc/passwd', 'http://user:secret@example.com/', 'http://127.0.0.1/', 'http://[::1]/']) await assert.rejects(fetchHtmlDocument(value), /must use|outside public networks/);
+});
+test('an unknown page charset is reported as a page failure and known charsets are decoded', () => {
+  const url = 'https://example.com/shop';
+  assert.equal(decodeHtml(new Uint8Array([0x90, 0x48, 0x93, 0xb0]), 'text/html; charset=Shift_JIS', url), '食堂');
+  assert.equal(decodeHtml(new TextEncoder().encode('食堂'), 'text/html', url), '食堂');
+  assert.throws(() => decodeHtml(new Uint8Array(), 'text/html; charset=utf8mb4', url), (error: Error) => error instanceof HtmlFetchError && error.message.includes('host=example.com charset=utf8mb4'));
+});
+test('a charset given only in the page <meta> is used, and an unknown name there is ignored', () => {
+  const url = 'https://example.com/shop'; const shiftJis = new Uint8Array([0x90, 0x48, 0x93, 0xb0]);
+  const page = (head: string, body: Uint8Array): Uint8Array => Buffer.concat([Buffer.from('<html><head>' + head + '</head><body>'), body]);
+  for (const head of ['<meta charset="Shift_JIS">', '<meta charset=shift_jis/>', '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">']) assert.ok(decodeHtml(page(head, shiftJis), 'text/html', url).endsWith('食堂'), head);
+  const utf8 = new TextEncoder().encode('食堂');
+  assert.ok(decodeHtml(page('<meta charset="Shift_JIS">', utf8), 'text/html; charset=utf-8', url).endsWith('食堂'));
+  for (const head of ['<meta charset="utf8mb4">', '<meta charset="utf-16">', '<meta name="viewport" content="width=device-width">', '<!-- <meta charset="shift_jis"> --><meta charset="utf-8">', '<meta charset="shift_jis">']) assert.ok(decodeHtml(page(head, utf8), 'text/html', url).endsWith('食堂'), head);
 });

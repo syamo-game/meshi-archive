@@ -94,7 +94,12 @@ export class RestaurantProcessor {
       return { message_id: id, shop_ids: mentions.map(row => row.shop_id).filter((shop): shop is number => shop !== null), pending_mention_ids: mentions.filter(row => row.review_status === 'pending').map(row => row.id), ignored: existing.processing_status === 'ignored' };
     }
     await connection.execute("UPDATE messages SET channel_id=$1,content=$2,source_created_at=$3,processing_status='processing',fetch_error=NULL WHERE message_id=$4", [envelope.channel_id, envelope.content, envelope.created_at, id]);
-    await connection.execute('DELETE FROM shop_mentions WHERE message_id=$1', [id]); await replaceSourceAssets(connection, envelope);
+    // Only an untouched recovery item may be replaced. The row locks wait for a decision that is being saved.
+    // Lock mentions before assets, in the same order as a decision, so the two cannot deadlock.
+    const saved = await connection.query('SELECT * FROM shop_mentions WHERE message_id=$1 ORDER BY id' + lock, mentionRecord, [id]);
+    await replaceSourceAssets(connection, envelope);
+    if (saved.some(mention => mention.extraction_source !== 'manual_recovery' || mention.version > 1)) { console.info('Existing mentions kept', { messageId: id, mentionIds: saved.map(mention => mention.id) }); return this.finish(connection, id); }
+    await connection.execute('DELETE FROM shop_mentions WHERE message_id=$1', [id]);
     const reuse = await findSourceReuse(connection, envelope);
     if (reuse) {
       const extracted = extractedMentionSchema.parse({ shop_name: reuse.mention.extracted_name, branch_name: reuse.mention.extracted_branch_name, area: reuse.mention.extracted_area, category: reuse.mention.extracted_category, needs_review: false, confidence_reason: `source_service=${reuse.identity.service}; source_item_id=${reuse.identity.item_id}; reused_from_mention_id=${reuse.mention.id}` });

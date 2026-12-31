@@ -14,11 +14,12 @@ import { validateImageSourceUrl } from './images.js';
 import { ImageCache } from './image-cache.js';
 import { csvDocument } from './csv.js';
 import { assetRecord, candidateRecord, eventExcluded, mentionRecord, messageRecord, openReview, primaryMention, reviewEventRecord, shopRecord, statusMatches } from './records.js';
-import type { AssetRecord, CandidateRecord, MentionRecord, MessageRecord, ReviewEventRecord, ShopRecord } from './records.js';
+import type { AssetRecord, CandidateRecord, MentionRecord, MessageRecord, ShopRecord } from './records.js';
 import { reviewGroups } from './review-groups.js';
 import type { ReviewGroup } from './review-groups.js';
 
-interface ReviewData { mentions: readonly MentionRecord[]; messages: ReadonlyMap<string, MessageRecord>; shops: ReadonlyMap<number, ShopRecord>; candidates: readonly CandidateRecord[]; assets: readonly AssetRecord[]; events: readonly ReviewEventRecord[]; }
+interface ReviewBase { mentions: readonly MentionRecord[]; messages: ReadonlyMap<string, MessageRecord>; shops: ReadonlyMap<number, ShopRecord>; }
+interface ReviewData extends ReviewBase { candidates: readonly CandidateRecord[]; assets: readonly AssetRecord[]; }
 interface ReviewView extends Review { source_created_at: string | null; processing_status: string; fetch_error: string | null; resolution_status: string; difference_type: string | null; metadata_difference_type: string | null; extraction_source: string; review_group_key: string | null; review_group_mention_ids: readonly number[]; }
 const queueQuery = z.object({ scope: z.enum(['all', 'identity', 'metadata']).default('all'), status: z.enum(['pending', 'approved', 'deferred', 'rejected', 'unresolved']).default('pending'), reason: z.string().max(255).default(''), source: z.string().max(64).default(''), q: z.string().max(500).default(''), cursor: z.coerce.number().int().positive().optional(), limit: z.coerce.number().int().min(1).max(50).default(25) });
 type QueueQuery = z.infer<typeof queueQuery>;
@@ -44,14 +45,19 @@ function issueList(mention: MentionRecord, shop: ShopRecord | undefined, message
 }
 export class Reviews {
   constructor(private readonly database: Database, private readonly config: Config) {}
-  private async data(connection: Executor = this.database): Promise<ReviewData> {
+  private async data(connection: Executor = this.database): Promise<ReviewBase> {
     const mentions = await connection.query('SELECT * FROM shop_mentions ORDER BY id', mentionRecord);
     const messages = await connection.query('SELECT * FROM messages', messageRecord);
     const shops = await connection.query('SELECT * FROM shops', shopRecord);
-    const candidates = await connection.query('SELECT * FROM resolution_candidates ORDER BY rank,id', candidateRecord);
-    const assets = await connection.query('SELECT * FROM source_assets ORDER BY id', assetRecord);
-    const events = await connection.query('SELECT * FROM review_events ORDER BY id', reviewEventRecord);
-    return { mentions, messages: new Map(messages.map(message => [message.message_id, message])), shops: new Map(shops.map(shop => [shop.id, shop])), candidates, assets, events };
+    return { mentions, messages: new Map(messages.map(message => [message.message_id, message])), shops: new Map(shops.map(shop => [shop.id, shop])) };
+  }
+  // Groups need the candidates of open mentions; the page needs its own candidates and assets.
+  private async withEvidence(data: ReviewBase, page: readonly MentionRecord[], grouped: boolean): Promise<ReviewData> {
+    if (!page.length) return { ...data, candidates: [], assets: [] };
+    const marks = page.map((_, index) => '$' + (index + 1)).join(',');
+    const candidates = await this.database.query(`SELECT * FROM resolution_candidates WHERE mention_id IN (${marks})${grouped ? " OR mention_id IN (SELECT id FROM shop_mentions WHERE review_status IN ('pending','deferred'))" : ''} ORDER BY rank,id`, candidateRecord, page.map(mention => mention.id));
+    const assets = await this.database.query(`SELECT * FROM source_assets WHERE message_id IN (${marks}) ORDER BY id`, assetRecord, page.map(mention => mention.message_id));
+    return { ...data, candidates, assets };
   }
   private discordUrl(message: MessageRecord): string | null {
     const channel = message.channel_id || this.config.channelId;
@@ -73,17 +79,21 @@ export class Reviews {
       candidates: data.candidates.filter(candidate => candidate.mention_id === mention.id).map(candidate => ({ ...candidate, name_similarity: candidate.name_similarity_milli / 1000 })), review_group_count: group?.mention_ids.length ?? 1, review_group_reason: group?.reason ?? null };
   }
   async detail(id: number): Promise<ReviewView> {
-    const data = await this.data(); const mention = data.mentions.find(item => item.id === id);
+    // One item needs only itself and the open mentions it may be grouped with.
+    const mentions = await this.database.query("SELECT * FROM shop_mentions WHERE id=CAST($1 AS BIGINT) OR review_status IN ('pending','deferred') ORDER BY id", mentionRecord, [id]); const mention = mentions.find(item => item.id === id);
     if (!mention) throw new AppError(404, '確認項目が見つかりません。');
+    const messages = await this.database.query('SELECT * FROM messages WHERE message_id=$1', messageRecord, [mention.message_id]);
+    const shops = mention.shop_id === null ? [] : await this.database.query('SELECT * FROM shops WHERE id=$1', shopRecord, [mention.shop_id]);
+    const data = await this.withEvidence({ mentions, messages: new Map(messages.map(item => [item.message_id, item])), shops: new Map(shops.map(item => [item.id, item])) }, [mention], true);
     return this.item(mention, data, reviewGroups(data.mentions, data.candidates).get(id));
   }
   async queue(query: QueueQuery): Promise<z.infer<typeof reviewsSchema>> {
     if (query.scope === 'metadata' && query.status === 'rejected') throw new AppError(400, '不正なデータ確認状態です。');
-    const data = await this.data();
+    const base = await this.data();
     const matches = (mention: MentionRecord): boolean => {
       const status = query.status === 'unresolved' ? statusMatches(mention, 'pending', query.scope) || statusMatches(mention, 'deferred', query.scope) : statusMatches(mention, query.status, query.scope);
       if (!status) return false;
-      if (query.reason === 'source_unavailable' && data.messages.get(mention.message_id)?.fetch_error === null) return false;
+      if (query.reason === 'source_unavailable' && base.messages.get(mention.message_id)?.fetch_error === null) return false;
       if (query.reason && query.reason !== 'source_unavailable') {
         if (query.scope === 'identity' && mention.difference_type !== query.reason) return false;
         if (query.scope === 'metadata' && mention.metadata_difference_type !== query.reason) return false;
@@ -91,21 +101,22 @@ export class Reviews {
       }
       if (query.source && mention.extraction_source !== query.source) return false;
       const term = query.q.trim().toLowerCase();
-      return !term || mention.extracted_name.toLowerCase().includes(term) || Boolean(mention.shop_id !== null && data.shops.get(mention.shop_id)?.shop_name.toLowerCase().includes(term));
+      return !term || mention.extracted_name.toLowerCase().includes(term) || Boolean(mention.shop_id !== null && base.shops.get(mention.shop_id)?.shop_name.toLowerCase().includes(term));
     };
-    const matching = data.mentions.filter(matches); const visible = matching.filter(mention => !query.cursor || mention.id > query.cursor).slice(0, query.limit + 1);
-    const hasMore = visible.length > query.limit; const page = visible.slice(0, query.limit); const groups = query.scope === 'metadata' ? new Map<number, ReviewGroup>() : reviewGroups(data.mentions, data.candidates);
+    const matching = base.mentions.filter(matches); const visible = matching.filter(mention => !query.cursor || mention.id > query.cursor).slice(0, query.limit + 1);
+    const hasMore = visible.length > query.limit; const page = visible.slice(0, query.limit); const data = await this.withEvidence(base, page, query.scope !== 'metadata'); const groups = query.scope === 'metadata' ? new Map<number, ReviewGroup>() : reviewGroups(data.mentions, data.candidates);
     const count = (status: MentionRecord['review_status']): number => data.mentions.filter(mention => statusMatches(mention, status, query.scope)).length;
     const counters = countersSchema.parse({ pending: count('pending'), approved: count('approved'), deferred: count('deferred'), rejected: count('rejected'), source_unavailable: data.mentions.filter(mention => data.messages.get(mention.message_id)?.fetch_error !== null).length, failed: [...data.messages.values()].filter(message => message.processing_status === 'failed').length, unresolved: data.mentions.filter(openReview).length });
     return { scope: query.scope, total_count: matching.length, counters, items: page.map(mention => this.item(mention, data, groups.get(mention.id))), next_cursor: hasMore ? page.at(-1)?.id ?? null : null };
   }
   async failures(query: z.infer<typeof failureQuery>): Promise<{ items: (z.infer<typeof failuresSchema>['items'][number] & { mention_ids: number[] })[]; next_cursor: string | null }> {
     const data = await this.data();
+    const byMessage = Map.groupBy(data.mentions, mention => mention.message_id);
     const open = (mention: MentionRecord): boolean => ['pending', 'deferred'].includes(mention.review_status) || (mention.review_status === 'approved' && ['pending', 'deferred'].includes(mention.metadata_review_status));
-    const failed = [...data.messages.values()].filter(message => message.processing_status === 'failed' && (!query.cursor || message.message_id > query.cursor) && (!query.active_only || !data.mentions.some(mention => mention.message_id === message.message_id) || data.mentions.some(mention => mention.message_id === message.message_id && open(mention)))).sort((a, b) => a.message_id < b.message_id ? -1 : a.message_id > b.message_id ? 1 : 0).slice(0, query.limit + 1);
+    const failed = [...data.messages.values()].filter(message => message.processing_status === 'failed' && (!query.cursor || message.message_id > query.cursor) && (!query.active_only || !byMessage.has(message.message_id) || (byMessage.get(message.message_id) ?? []).some(open))).sort((a, b) => a.message_id < b.message_id ? -1 : a.message_id > b.message_id ? 1 : 0).slice(0, query.limit + 1);
     const visible = failed.slice(0, query.limit);
     return { items: visible.map(message => {
-      const related = data.mentions.filter(mention => mention.message_id === message.message_id); const active = related.find(open);
+      const related = byMessage.get(message.message_id) ?? []; const active = related.find(open);
       return { message_id: message.message_id, message_content: message.content, discord_url: this.discordUrl(message), error: message.fetch_error ? '元投稿を取得できませんでした。' : '店舗情報の登録処理に失敗しました。', mention_ids: related.map(mention => mention.id), review_mention_id: active?.id ?? null, recovery_status: !related.length ? 'not_prepared' : active ? 'in_review' : 'handled' };
     }), next_cursor: failed.length > query.limit ? visible.at(-1)?.message_id ?? null : null };
   }
@@ -129,7 +140,9 @@ export class Reviews {
     return this.detail(id);
   }
   async audit(): Promise<{ content: string; rowCount: number; messageCount: number; unlinkedCount: number }> {
-    const data = await this.data(); const attachmentUrls = new Set(data.assets.filter(asset => ['attachment', 'image'].includes(asset.kind)).map(asset => asset.url.split('?')[0]?.toLowerCase() ?? ''));
+    const data = { ...await this.data(), assets: await this.database.query('SELECT * FROM source_assets ORDER BY id', assetRecord), events: await this.database.query('SELECT * FROM review_events ORDER BY id', reviewEventRecord) };
+    const byShop = Map.groupBy(data.mentions, mention => mention.shop_id); const assetsOf = Map.groupBy(data.assets, asset => asset.message_id); const eventsOf = Map.groupBy(data.events, event => event.mention_id);
+    const attachmentUrls = new Set(data.assets.filter(asset => ['attachment', 'image'].includes(asset.kind)).map(asset => asset.url.split('?')[0]?.toLowerCase() ?? ''));
     const urlPattern = /https?:\/\/[^\s<>"']+/gi;
     for (const message of data.messages.values()) for (const line of (message.content ?? '').split(/\r?\n/)) if (line.startsWith('[Attachment]')) for (const match of line.matchAll(urlPattern)) attachmentUrls.add(match[0].replace(/[.,;\)\]\}]+$/, '').split('?')[0]?.toLowerCase() ?? '');
     const cell = (value: string | null): string => {
@@ -144,8 +157,8 @@ export class Reviews {
     for (const mention of data.mentions) {
       const shop = mention.shop_id === null ? undefined : data.shops.get(mention.shop_id); const message = data.messages.get(mention.message_id);
       if (!message) throw new Error(`Audit message is missing: message_id=${mention.message_id}`);
-      const related = data.mentions.filter(item => item.shop_id === mention.shop_id && item.shop_id !== null);
-      rows.push([mention.id, mention.version, mention.message_id, mention.occurrence_index, shop?.id ?? null, shop?.version ?? null, cell(shop?.shop_name ?? null), cell(shop?.branch_name ?? null), cell(shop?.area ?? null), cell(shop?.category ?? null), Boolean(shop && related.some(item => item.review_status === 'approved' && item.metadata_review_status === 'approved')), Boolean(shop && primaryMention(related)?.id === mention.id), cell(mention.extracted_name), cell(mention.extracted_branch_name), cell(mention.extracted_area), cell(mention.extracted_category), mention.review_status, mention.metadata_review_status, mention.resolution_status, !eventExcluded(mention) && !(mention.review_status === 'rejected' && mention.difference_type === 'manual_excluded') && (['pending', 'deferred'].includes(mention.review_status) || ['pending', 'deferred'].includes(mention.metadata_review_status)), cell(mention.difference_type), cell(mention.metadata_difference_type), cell(mention.resolution_method), cell(mention.resolution_basis), mention.reused_from_mention_id, cell(mention.source_url), cell(mention.extraction_source), cell(mention.extraction_error), cell(mention.confidence_reason), mention.reviewed_at, mention.metadata_reviewed_at, message.source_created_at, cell(message.content), message.processing_status, cell(message.fetch_error), data.assets.filter(asset => asset.message_id === mention.message_id).length, data.events.filter(event => event.mention_id === mention.id).length]);
+      const related = mention.shop_id === null ? [] : byShop.get(mention.shop_id) ?? [];
+      rows.push([mention.id, mention.version, mention.message_id, mention.occurrence_index, shop?.id ?? null, shop?.version ?? null, cell(shop?.shop_name ?? null), cell(shop?.branch_name ?? null), cell(shop?.area ?? null), cell(shop?.category ?? null), Boolean(shop && related.some(item => item.review_status === 'approved' && item.metadata_review_status === 'approved')), Boolean(shop && primaryMention(related)?.id === mention.id), cell(mention.extracted_name), cell(mention.extracted_branch_name), cell(mention.extracted_area), cell(mention.extracted_category), mention.review_status, mention.metadata_review_status, mention.resolution_status, !eventExcluded(mention) && !(mention.review_status === 'rejected' && mention.difference_type === 'manual_excluded') && (['pending', 'deferred'].includes(mention.review_status) || ['pending', 'deferred'].includes(mention.metadata_review_status)), cell(mention.difference_type), cell(mention.metadata_difference_type), cell(mention.resolution_method), cell(mention.resolution_basis), mention.reused_from_mention_id, cell(mention.source_url), cell(mention.extraction_source), cell(mention.extraction_error), cell(mention.confidence_reason), mention.reviewed_at, mention.metadata_reviewed_at, message.source_created_at, cell(message.content), message.processing_status, cell(message.fetch_error), assetsOf.get(mention.message_id)?.length ?? 0, eventsOf.get(mention.id)?.length ?? 0]);
     }
     return { content: csvDocument(rows), rowCount: data.mentions.length, messageCount: new Set(data.mentions.map(mention => mention.message_id)).size, unlinkedCount: data.mentions.filter(mention => mention.shop_id === null).length };
   }

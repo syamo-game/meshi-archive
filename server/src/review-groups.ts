@@ -53,10 +53,10 @@ export function reviewGroupKeys(mention: MentionRecord, candidates: readonly Can
   return keys;
 }
 export function reviewGroups(mentions: readonly MentionRecord[], candidates: readonly CandidateRecord[]): ReadonlyMap<number, ReviewGroup> {
-  const groups = new Map<string, ReviewGroup>();
+  const groups = new Map<string, ReviewGroup>(); const byMention = Map.groupBy(candidates, candidate => candidate.mention_id);
   for (const mention of mentions) {
     if (mention.review_status !== 'pending' && mention.review_status !== 'deferred') continue;
-    for (const [groupKey, reason] of reviewGroupKeys(mention, candidates.filter(candidate => candidate.mention_id === mention.id))) {
+    for (const [groupKey, reason] of reviewGroupKeys(mention, byMention.get(mention.id) ?? [])) {
       const previous = groups.get(groupKey); groups.set(groupKey, { key: groupKey, reason, mention_ids: [...(previous?.mention_ids ?? []), mention.id] });
     }
   }

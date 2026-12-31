@@ -12,7 +12,7 @@ import { Token } from '@astryxdesign/core/Token';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack } from '@astryxdesign/core/HStack';
 import { useEffect, useId, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { api, shopsSchema } from './api';
 import type { Session, Shop, ShopPage } from './api';
 import { ErrorBox, ExternalButton, Icon, Modal, Skeleton, Stars, closeDialog, navigate, openDialog, useResource } from './shared';
@@ -55,21 +55,24 @@ function Filter({ page, params, close, apply }: { page: ShopPage; params: URLSea
   const areaOptions = [{ value: '', label: 'すべて' }, ...page.filter_areas.map(entry => ({ value: entry.value, label: `${'　'.repeat(entry.depth)}${entry.label} (${entry.count})` })), { value: '__none__', label: 'エリア未設定' }];
   return <Modal title="絞り込み" close={close} footer={<HStack justify="between" width="100%"><Button type="button" variant="ghost" label="リセット" onClick={() => { const data = new FormData(); data.set('area', ''); data.set('category', ''); data.set('status', 'all'); apply(data); }} /><Button type="submit" form="explore-filter" variant="primary" label="適用" /></HStack>}><form id="explore-filter" className="filter-body" onKeyDown={blockComboboxSubmit} onSubmit={event => { event.preventDefault(); apply(new FormData(event.currentTarget)); }}><Selector label="エリア" htmlName="area" options={areaOptions} value={area} onChange={setArea} hasSearch searchPlaceholder="エリアを検索" width="100%" /><CategorySelect label="カテゴリ" value={category} onChange={setCategory} groups={shown.category_groups} emptyLabel="すべて" includeUnclassified={shown.has_unclassified || category === '__none__'} disabled={!scoped} /><input type="hidden" name="category" value={category} /><ErrorBox error={failure} retry={() => setAttempt(value => value + 1)} /><Field label="訪問状況" inputID={statusId} isGroupLabel width="100%"><SegmentedControl id={statusId} label="訪問状況" layout="fill" value={status} onChange={setStatus}><SegmentedControlItem value="all" label="すべて" /><SegmentedControlItem value="unvisited" label="未訪問" /><SegmentedControlItem value="visited" label="訪問済み" /></SegmentedControl></Field><input type="hidden" name="status" value={status} /></form></Modal>;
 }
+// The typed text lives here, so a key press does not render every shop card again.
+function SearchField({ initial }: { initial: string }): ReactNode {
+  const [query, setQuery] = useState(initial);
+  return <><TextInput id="query" type="search" enterKeyHint="search" label="検索" isLabelHidden size="lg" containerClassName="astryx-search-field" controlClassName="astryx-search-control" placeholder="店名・エリア・カテゴリ" value={query} onChange={setQuery} /><input type="hidden" name="q" value={query} /></>;
+}
 export function Explore({ location, session }: { location: string; session: Session }): ReactNode {
   const params = new URL(location, window.location.origin).searchParams;
   const listParams = new URLSearchParams(params); listParams.delete('detail');
   const key = listParams.toString();
   const resource = useResource('/api/ui/shops?' + key, shopsSchema);
-  const [query, setQuery] = useState(params.get('q') ?? '');
   const [filters, setFilters] = useState(false);
-  useEffect(() => { setQuery(new URLSearchParams(key).get('q') ?? ''); window.scrollTo({ top: 0, behavior: 'instant' }); }, [key]);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [key]);
   const change = (values: Record<string, string>, reset = true): void => {
     const next = new URLSearchParams(key);
     for (const [name, value] of Object.entries(values)) { if (value && value !== 'all') next.set(name, value); else next.delete(name); }
     if (reset) next.delete('page');
     navigate('/' + (next.size ? '?' + next.toString() : ''));
   };
-  const submit = (event: FormEvent<HTMLFormElement>): void => { event.preventDefault(); change({ q: query }); };
   const data = resource.data;
   const detail = params.get('detail');
   if (!data && resource.loading) return <Skeleton />;
@@ -85,8 +88,8 @@ export function Explore({ location, session }: { location: string; session: Sess
   const topAreas = data.areas.slice(0, 8);
   const areaChips = selectedArea && !topAreas.some(area => area.value === selectedArea) ? [{ value: selectedArea, label: selectedArea === '__none__' ? 'エリア未設定' : data.filter_areas.find(area => area.value === selectedArea)?.label ?? selectedArea, count: data.total }, ...topAreas.slice(0, 7)] : topAreas;
   return <><main className="main-shell" inert={resource.loading && !detail}><section className="search-section">
-    <form className="astryx-search" onSubmit={submit}>
-      <TextInput id="query" type="search" enterKeyHint="search" label="検索" isLabelHidden size="lg" containerClassName="astryx-search-field" controlClassName="astryx-search-control" placeholder="店名・エリア・カテゴリ" value={query} onChange={setQuery} />
+    <form className="astryx-search" onSubmit={event => { event.preventDefault(); change({ q: String(new FormData(event.currentTarget).get('q') ?? '') }); }}>
+      <SearchField key={key} initial={params.get('q') ?? ''} />
       <Button className="astryx-search-submit" type="submit" size="lg" variant="primary" label="検索" icon={<Icon name="search" />}><span className="astryx-search-label">検索</span></Button>
       <div className="astryx-filter-control">
         <Button className="astryx-filter-button" type="button" size="lg" variant="secondary" label="絞り込み" aria-haspopup="dialog" icon={<Icon name="filter" />} onClick={() => setFilters(true)}><span className="astryx-search-label">絞り込み</span></Button>

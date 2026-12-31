@@ -23,3 +23,45 @@ test('source restoration preserves extracted text and review history, and record
     assert.deepEqual((await database.query('SELECT status FROM processing_runs WHERE message_id=$1 ORDER BY id', z.object({ status: z.string() }), [id])).map(row => row.status), ['succeeded', 'failed']);
   } finally { await database.close(); }
 });
+test('source restoration keeps saved embed text until the Discord text changes', async () => {
+  const { database } = await fixture();
+  try {
+    const id = '90000000000000001'; const embed = '[Embed Title] 店舗情報\n[X Post Full Text] id=1\n全文';
+    const cases = [
+      { saved: '食べた\n' + embed, discord: '食べた ', expected: '食べた\n' + embed },
+      { saved: '食べた\n' + embed, discord: '編集後', expected: '編集後' },
+      { saved: '食べた\n' + embed, discord: '食べ', expected: '食べ' },
+      { saved: embed, discord: '', expected: embed },
+      { saved: '食べた', discord: '', expected: '' },
+      { saved: '食べた\n最高', discord: '食べた', expected: '食べた' },
+      { saved: '食べた\n最高\n' + embed, discord: '食べた', expected: '食べた' },
+      { saved: '[閉店] 食堂', discord: '', expected: '' },
+      { saved: null, discord: '食べた', expected: '食べた' },
+    ];
+    for (const item of cases) {
+      await database.execute('UPDATE messages SET content=$1 WHERE message_id=$2', [item.saved, id]);
+      const payload = discordPayloadSchema.parse({ id, channel_id: '123456789012345678', content: item.discord, timestamp: new Date().toISOString(), embeds: [], attachments: [] });
+      await database.transaction(connection => saveRestoreOutcome(connection, id, { payload, error: null, http_status: 200 }, 1));
+      assert.equal((await database.query('SELECT content FROM messages WHERE message_id=$1', z.object({ content: z.string().nullable() }), [id]))[0]?.content, item.expected);
+    }
+  } finally { await database.close(); }
+});
+
+
+test('a temporary restore failure keeps approvals and only records the failed run', async () => {
+  const { database } = await fixture();
+  try {
+    const id = '90000000000000001';
+    await database.execute("UPDATE shop_mentions SET review_status='approved' WHERE message_id=$1", [id]);
+    const state = async () => ({ mentions: await database.query('SELECT * FROM shop_mentions WHERE message_id=$1 ORDER BY id', mentionRecord, [id]), message: await database.query('SELECT content,fetch_error FROM messages WHERE message_id=$1', z.object({ content: z.string().nullable(), fetch_error: z.string().nullable() }), [id]) });
+    const before = await state(); assert.equal(before.mentions[0]?.review_status, 'approved');
+    for (const status of [503, 429, 200, null]) {
+      await database.transaction(connection => saveRestoreOutcome(connection, id, { payload: null, error: `stage=discord_fetch http_status=${status}`, http_status: status }, 1));
+      assert.deepEqual(await state(), before, String(status));
+    }
+    const runs = await database.query("SELECT status,error FROM processing_runs WHERE message_id=$1 AND stage='discord_restore' ORDER BY id", z.object({ status: z.string(), error: z.string().nullable() }), [id]);
+    assert.equal(runs.length, 4); assert.ok(runs.every(run => run.status === 'failed' && run.error?.includes('http_status=')));
+    await database.transaction(connection => saveRestoreOutcome(connection, id, { payload: null, error: 'source_unavailable http_status=403', http_status: 403 }, 1));
+    const after = await state(); assert.equal(after.mentions[0]?.review_status, 'pending'); assert.match(after.message[0]?.fetch_error ?? '', /403/);
+  } finally { await database.close(); }
+});

@@ -7,7 +7,8 @@ import { mentionExactIdentity } from './review-groups.js';
 import { branchesConflict, evaluateIdentity, extractBranchToken, normalizeAddress, normalizeExternalIdentity, normalizeName, normalizePhone } from './resolution.js';
 import type { CandidateIdentity } from './resolution.js';
 
-interface ResolutionData { shops: readonly ShopRecord[]; mentions: readonly MentionRecord[]; candidates: readonly CandidateRecord[]; }
+// The lookups below are cached per data set, so load a new one instead of changing it.
+interface ResolutionData { readonly shops: readonly ShopRecord[]; readonly mentions: readonly MentionRecord[]; readonly candidates: readonly CandidateRecord[]; }
 export type ReusableBasis = 'existing_shop' | 'verified_candidate';
 function branch(name: string, suffix: string | null): string { return normalizeName(suffix || extractBranchToken(name) || ''); }
 function identity(shop: ShopRecord): CandidateIdentity { return { name: [shop.shop_name, shop.branch_name].filter(Boolean).join(' ').trim(), area: shop.area, category: null, address: shop.address, phone: shop.phone, external_source: shop.external_source, external_id: shop.external_id, canonical_url: shop.canonical_url, evidence_url: null }; }
@@ -27,11 +28,30 @@ function mentionConflicts(mention: MentionRecord, candidates: readonly Candidate
     return evaluateIdentity(identity(shop), candidateIdentity(candidate)).conflicting_fields.some(field => ['branch', 'external_id', 'address', 'phone'].includes(field));
   });
 }
-function strongShopIds(mention: MentionRecord, candidates: readonly CandidateRecord[], shops: readonly ShopRecord[]): ReadonlySet<number> {
+// Lookups built once per loaded data set. strongKeys must cover every field that evaluateIdentity accepts as a strong match.
+interface ResolutionIndex { approved: readonly ShopRecord[]; candidates: ReadonlyMap<number, readonly CandidateRecord[]>; strong: ReadonlyMap<string, ReadonlySet<ShopRecord>>; exact: ReadonlyMap<string, ReadonlySet<number>>; }
+const indexes = new WeakMap<ResolutionData, ResolutionIndex>();
+function strongKeys(value: { external_source: string | null; external_id: string | null; phone: string | null; address: string | null }): readonly string[] {
+  const external = normalizeExternalIdentity(value.external_source, value.external_id); const phone = normalizePhone(value.phone); const address = normalizeAddress(value.address);
+  return [...(external ? ['external:' + JSON.stringify(external)] : []), ...(phone ? ['phone:' + phone] : []), ...(address ? ['address:' + address] : [])];
+}
+function resolutionIndex(data: ResolutionData): ResolutionIndex {
+  const existing = indexes.get(data); if (existing) return existing;
+  const candidates = Map.groupBy(data.candidates, candidate => candidate.mention_id);
+  const approvedMentions = data.mentions.filter(item => item.review_status === 'approved' && item.shop_id !== null); const ids = new Set(approvedMentions.map(item => item.shop_id));
+  const approved = data.shops.filter(shop => ids.has(shop.id)); const strong = new Map<string, Set<ShopRecord>>(); const exact = new Map<string, Set<number>>();
+  for (const shop of approved) {
+    for (const key of strongKeys(shop)) strong.set(key, (strong.get(key) ?? new Set<ShopRecord>()).add(shop));
+    const key = JSON.stringify(shopExact(shop)); exact.set(key, (exact.get(key) ?? new Set<number>()).add(shop.id));
+  }
+  for (const item of approvedMentions) if (item.shop_id !== null) { const key = JSON.stringify(mentionExactIdentity(item, candidates.get(item.id) ?? [])); exact.set(key, (exact.get(key) ?? new Set<number>()).add(item.shop_id)); }
+  const index = { approved, candidates, strong, exact }; indexes.set(data, index); return index;
+}
+function strongShopIds(mention: MentionRecord, candidates: readonly CandidateRecord[], shops: ResolutionIndex['strong']): ReadonlySet<number> {
   const name = [mention.extracted_name, mention.extracted_branch_name].filter(Boolean).join(' '); const ids = new Set<number>();
   for (const candidate of candidates) {
     if (!candidate.is_verified || branchesConflict(name, candidate.name)) continue;
-    for (const shop of shops) {
+    for (const shop of new Set(strongKeys(candidate).flatMap(key => [...shops.get(key) ?? []]))) {
       if (mentionConflicts(mention, candidates, shop)) continue;
       const outcome = evaluateIdentity(identity(shop), candidateIdentity(candidate)); if (outcome.is_strong_match && !outcome.conflicting_fields.length) ids.add(shop.id);
     }
@@ -45,16 +65,15 @@ function shopExact(shop: ShopRecord): readonly [string, string, string] | null {
 }
 export function reusableResolutionBasis(mention: MentionRecord, target: ShopRecord, data: ResolutionData): ReusableBasis | null {
   if (mention.extraction_error?.startsWith('evidence_review:') || (mention.shop_id !== null && mention.shop_id !== target.id)) return null;
-  const candidates = data.candidates.filter(candidate => candidate.mention_id === mention.id);
+  const index = resolutionIndex(data); const candidates = index.candidates.get(mention.id) ?? [];
   if (candidateConflict(candidates.filter(candidate => candidate.is_verified)) || mentionConflicts(mention, candidates, target)) return null;
-  const approved = data.shops.filter(shop => data.mentions.some(item => item.shop_id === shop.id && item.review_status === 'approved'));
+  const approved = index.approved;
   const externalIds = new Set(candidates.filter(candidate => candidate.is_verified).flatMap(candidate => { const value = normalizeExternalIdentity(candidate.external_source, candidate.external_id); return value ? [JSON.stringify(value)] : []; }));
   if (approved.some(shop => shop.id !== target.id && externalIds.has(JSON.stringify(normalizeExternalIdentity(shop.external_source, shop.external_id))))) return null;
   const exact = mentionExactIdentity(mention, candidates);
-  const strong = strongShopIds(mention, candidates, approved);
+  const strong = strongShopIds(mention, candidates, index.strong);
   if (exact) {
-    const key = JSON.stringify(exact);
-    const exactIds = approved.filter(shop => JSON.stringify(shopExact(shop)) === key || data.mentions.some(item => item.shop_id === shop.id && item.review_status === 'approved' && JSON.stringify(mentionExactIdentity(item, data.candidates.filter(candidate => candidate.mention_id === item.id))) === key)).map(shop => shop.id);
+    const exactIds = [...index.exact.get(JSON.stringify(exact)) ?? []];
     if (exactIds.length === 1 && exactIds[0] === target.id && ![...strong].some(id => id !== target.id)) return 'existing_shop';
   }
   return strong.size === 1 && strong.has(target.id) ? 'verified_candidate' : null;
