@@ -69,10 +69,11 @@ export async function saveRestoreOutcome(connection: Executor, messageId: string
       await connection.execute("INSERT INTO source_assets(message_id,kind,url,title,description,mime_type,source_service,source_item_id,normalized_url,content_fingerprint,fetch_status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'available',$11) ON CONFLICT(message_id,kind,url) DO UPDATE SET title=excluded.title,description=excluded.description,mime_type=excluded.mime_type,source_service=excluded.source_service,source_item_id=excluded.source_item_id,normalized_url=excluded.normalized_url,content_fingerprint=excluded.content_fingerprint,fetch_status='available',fetch_error=NULL", [messageId, row.kind, row.url, row.title, row.description, row.mime_type, identity?.source_service ?? null, identity?.source_item_id ?? null, normalized, fingerprint, now]);
     }
     await connection.execute("UPDATE shop_mentions SET difference_type='source_restored' WHERE message_id=$1 AND difference_type='source_unavailable'", [messageId]);
-  } else {
+  } else if (outcome.http_status === 403 || outcome.http_status === 404) {
     await connection.execute('UPDATE messages SET fetch_error=$1 WHERE message_id=$2', [outcome.error, messageId]);
     await connection.execute("UPDATE shop_mentions SET review_status='pending',difference_type=COALESCE(difference_type,'source_unavailable'),extraction_error=$1 WHERE message_id=$2", [outcome.error, messageId]);
   }
+  // Any other failure may be temporary. Record only the run below: fetch_error would make the next evaluate undo approvals.
   await connection.execute("INSERT INTO processing_runs(message_id,stage,status,input_tokens,output_tokens,web_search_calls,image_count,latency_ms,estimated_cost_microusd,error,created_at) VALUES($1,'discord_restore',$2,0,0,0,0,$3,0,$4,$5)", [messageId, outcome.payload ? 'succeeded' : 'failed', Math.floor(latency), outcome.error, now]);
 }
 export async function restoreSources(database: Database, token: string, options: RestoreOptions): Promise<RestoreCounts> {
