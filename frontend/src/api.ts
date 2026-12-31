@@ -11,16 +11,28 @@ export function csrf(): string { return csrfToken; }
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) { super(message); }
 }
+// Only reads have a time limit: a slow write may still be saved, so it must not be reported as failed.
+const readTimeout = 45_000;
+async function complete<T>(url: string, init: RequestInit, read: boolean, step: () => Promise<T>): Promise<T> {
+  try { return await step(); }
+  catch (error) {
+    if (init.signal?.aborted || error instanceof SyntaxError) throw error;
+    console.error('API request did not complete', { url, method: init.method ?? 'GET', error });
+    throw new ApiError(read ? '通信できませんでした。接続を確認して、もう一度お試しください。' : '通信が途切れました。保存されている場合があるため、再読み込みして確認してください。', 0);
+  }
+}
 export async function api<T>(url: string, schema: z.ZodType<T>, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
   if (init.method && init.method !== 'GET') headers.set('X-CSRF-Token', csrfToken);
-  const response = await fetch(url, { ...init, headers, credentials: 'same-origin', redirect: 'error' });
+  const read = !init.method || init.method === 'GET';
+  const signal = AbortSignal.any([...(init.signal ? [init.signal] : []), ...(read ? [AbortSignal.timeout(readTimeout)] : [])]);
+  const response = await complete(url, init, read, () => fetch(url, { ...init, headers, signal, credentials: 'same-origin', redirect: 'error' }));
   if (!response.headers.get('content-type')?.includes('application/json')) {
     console.error('API returned a non-JSON response', { url, status: response.status });
     throw new ApiError('応答を読み込めませんでした。画面を再読み込みしてください。', response.status);
   }
-  const payload: z.infer<typeof errorSchema> | T = await response.json();
+  const payload: z.infer<typeof errorSchema> | T = await complete(url, init, read, () => response.json());
   if (!response.ok) {
     const parsed = errorSchema.safeParse(payload);
     let message = `処理に失敗しました（${response.status}）。`;
