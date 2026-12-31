@@ -19,9 +19,6 @@ export function citationUrlIdentity(value: string): string {
   const query = [...url.searchParams].filter(([name]) => !casefold(name).startsWith('utm_') && !['fbclid', 'gclid', 'yclid'].includes(casefold(name))).sort(([a, b], [c, d]) => compareText(a, c) || compareText(b, d)).map(([name, item]) => quotePlus(name) + '=' + quotePlus(item)).join('&');
   return host + path + (query ? '?' + query : '');
 }
-export function hasCitedSource(candidate: Pick<SearchCandidate, 'canonical_url' | 'evidence_url'>, urls: readonly string[]): boolean {
-  const sources = new Set(urls.map(citationUrlIdentity)); return [candidate.canonical_url, candidate.evidence_url].some(url => url !== null && sources.has(citationUrlIdentity(url)));
-}
 export function sanitizeCitedCandidate(candidate: SearchCandidate, urls: readonly string[]): SearchCandidate | null {
   const sources = new Set(urls.map(citationUrlIdentity));
   const canonical = candidate.canonical_url && sources.has(citationUrlIdentity(candidate.canonical_url)) ? candidate.canonical_url : null;

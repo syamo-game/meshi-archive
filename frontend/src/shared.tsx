@@ -60,7 +60,7 @@ export function useResource<T>(url: string, schema: z.ZodType<T>): { data: T | n
   }, [url, schema, revision]);
   return { ...result, reload: () => setRevision(value => value + 1) };
 }
-export type IconName = 'search' | 'filter' | 'close' | 'pin' | 'source' | 'next' | 'previous' | 'menu' | 'edit' | 'plus';
+export type IconName = 'search' | 'filter' | 'close' | 'pin' | 'source' | 'menu';
 export function Icon({ name }: { name: IconName }): ReactNode {
   const paths: Record<IconName, ReactNode> = {
     search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></>,
@@ -68,8 +68,7 @@ export function Icon({ name }: { name: IconName }): ReactNode {
     close: <path d="m6 6 12 12M18 6 6 18" />,
     pin: <><path d="M12 21s7-5.3 7-12a7 7 0 1 0-14 0c0 6.7 7 12 7 12Z" /><circle cx="12" cy="9" r="2.5" /></>,
     source: <><path d="m10 8 3-3a4.24 4.24 0 0 1 6 6l-3 3M14 16l-3 3a4.24 4.24 0 0 1-6-6l3-3m0 8 8-8" /></>,
-    next: <path d="m9 5 7 7-7 7" />, previous: <path d="m15 5-7 7 7 7" />,
-    menu: <path d="M4 6h16M4 12h16M4 18h16" />, edit: <><path d="m15 4 5 5-10 10H5v-5L15 4Z" /></>, plus: <path d="M12 5v14M5 12h14" />,
+    menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   };
   return <svg className="meshi-icon" viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>;
 }

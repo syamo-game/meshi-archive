@@ -10,7 +10,6 @@ button:disabled:active { scale: 1; }
 .card-actions>a:only-child { grid-column: 2; }
 .account-menu { margin-left: auto; position: relative; }
 .error-box { margin: 12px 0; overflow-wrap: anywhere; }
-.detail-reference { display: inline-flex; align-items: center; }
 .detail-sheet { background: var(--white); }
 .detail-admin { display: flex; align-items: center; gap: 20px; margin-top: 12px; }
 .detail-admin>a { display: inline-flex; align-items: center; }
