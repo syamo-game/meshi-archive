@@ -145,12 +145,15 @@ export class CsvUpdates {
   constructor(private readonly database: Database) {}
   async preview(parsed: ParsedCsv, connection: Executor = this.database): Promise<Feedback> {
     const errors: string[] = []; const changes: Feedback['changes'] = []; const updated = new Set<number>();
+    const ids = parsed.rows.map(row => row.id); const marks = ids.map((_, index) => '$' + (index + 1)).join(',');
+    const shops = new Map((await connection.query(`SELECT * FROM shops WHERE id IN (${marks})`, shopRow, ids)).map(shop => [shop.id, shop]));
+    const links = new Set((await connection.query(`SELECT shop_id,message_id FROM shop_mentions WHERE shop_id IN (${marks})`, z.object({ shop_id: z.number(), message_id: z.string() }), ids)).map(row => `${row.shop_id}:${row.message_id}`));
     for (const row of parsed.rows) {
-      const shop = (await connection.query('SELECT * FROM shops WHERE id=$1', shopRow, [row.id]))[0];
+      const shop = shops.get(row.id);
       const prefix = `${row.row}行目：`;
       if (!shop) { errors.push(prefix + 'この店舗が見つかりません。最新のCSVをダウンロードしてください。'); continue; }
       if (shop.version !== row.version) errors.push(prefix + 'この店舗は更新済みです。最新のCSVをダウンロードして編集し直してください。');
-      if (!(await connection.query('SELECT id FROM shop_mentions WHERE shop_id=$1 AND message_id=$2', idRow, [row.id, row.messageId])).length) errors.push(prefix + '店舗と投稿の識別情報が一致しません。');
+      if (!links.has(`${row.id}:${row.messageId}`)) errors.push(prefix + '店舗と投稿の識別情報が一致しません。');
       const rating = row.values.rating !== undefined ? row.values.rating : shop.rating;
       if (row.values.is_visited !== undefined && row.values.is_visited !== (rating !== null)) errors.push(prefix + '訪問状況は評価から決まります。評価の有無に合わせてください。');
       const changed = changedValues(shop, row);

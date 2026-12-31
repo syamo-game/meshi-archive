@@ -33,6 +33,8 @@ test('PostgreSQL migration, transfer, sessions, concurrent annotations and dupli
     assert.equal((await duplicateReport(database, true)).merged_shop_count, 1);
     const inserted = (await database.query("INSERT INTO shops(shop_name,is_visited,created_at,updated_at,version) VALUES('追加店舗',false,$1,$1,1) RETURNING id", z.object({ id: z.number() }), [new Date().toISOString()]))[0];
     assert.ok(inserted && inserted.id > 31);
+    // An ID above the integer range is a missing item, not a server error.
+    assert.equal((await app.request('/api/admin/reviews/2147483648', { headers: headers(source.admin) })).status, 404);
   } finally {
     await source.database.close(); await database.close();
     try { await control.execute(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); } finally { await control.close(); }
