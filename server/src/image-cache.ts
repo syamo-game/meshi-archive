@@ -97,7 +97,8 @@ export class ImageCache {
   async aiImages(sources: readonly string[], limit = 2): Promise<readonly string[]> {
     const images: string[] = [];
     for (const source of sources.slice(0, limit)) {
-      const bytes = await readFile(sourceImagePath(source, this.directory)); await validateSource(bytes);
+      const bytes = await readFile(sourceImagePath(source, this.directory));
+      // original() checked this file before saving it. The resize below decodes every pixel, so a damaged file still fails here.
       const output = await sharp(bytes, { limitInputPixels: maxImagePixels, animated: false }).rotate().resize(2048, 2048, { fit: 'inside', withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 90 }).toBuffer();
       images.push('data:image/jpeg;base64,' + output.toString('base64'));
     }

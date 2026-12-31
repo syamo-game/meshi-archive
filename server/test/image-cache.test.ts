@@ -54,6 +54,19 @@ test('invalid saved images fail instead of silently downloading replacement cont
   } finally { await temporary.clean(); }
 });
 
+test('AI images reject saved files that are cut short', async () => {
+  const temporary = await directory();
+  try {
+    const cache = new ImageCache(temporary.path); const path = sourceImagePath(originalUrl, temporary.path);
+    const image = sharp({ create: { width: 800, height: 600, channels: 3, background: '#336699', noise: { type: 'gaussian', mean: 128, sigma: 40 } } });
+    for (const [format, bytes] of [['jpeg', await image.clone().jpeg().toBuffer()], ['png', await image.clone().png().toBuffer()], ['webp', await image.clone().webp().toBuffer()]] as const) {
+      await writeImageFile(path, bytes); assert.equal((await cache.aiImages([originalUrl])).length, 1, format);
+      await writeFile(path, bytes.subarray(0, Math.floor(bytes.length / 2)));
+      await assert.rejects(cache.aiImages([originalUrl]), format);
+    }
+  } finally { await temporary.clean(); }
+});
+
 test('cached review evidence and photo approval use real files and permission guards', async () => {
   const temporary = await directory(); const { database, config, admin, viewer } = await fixture();
   try {
