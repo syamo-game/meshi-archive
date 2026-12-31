@@ -209,7 +209,10 @@ export class ReviewDecisions {
       if (deleteSource !== null) await connection.execute('DELETE FROM shops WHERE id=$1', [deleteSource]);
       if (decision.action === 'reject' && sourceId !== null) {
         const count = (await connection.query('SELECT COUNT(*) AS count FROM shop_mentions WHERE shop_id=$1', countRow, [sourceId]))[0]?.count;
-        if (count === 0) await connection.execute('DELETE FROM shops WHERE id=$1', [sourceId]);
+        // Old links of merged shops point at a merge target, so it stays hidden instead of being deleted.
+        const redirects = (await connection.query('SELECT COUNT(*) AS count FROM shop_redirects WHERE target_shop_id=$1', countRow, [sourceId]))[0]?.count;
+        if (count === 0 && redirects === 0) await connection.execute('DELETE FROM shops WHERE id=$1', [sourceId]);
+        else if (count === 0) console.warn('Rejected shop kept because merged shops redirect to it', { shopId: sourceId, mentionId: mention.id, redirects });
       }
       await event(connection, mention, decision.scope, decision.action, sourceId, mention.shop_id, note);
       const automatic = decision.scope === 'identity' && mention.review_status === 'approved' && shop ? await autoResolvePending(connection, mention.id, shop) : [];
