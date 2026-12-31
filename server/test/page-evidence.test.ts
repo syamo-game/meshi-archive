@@ -53,5 +53,5 @@ test('a charset given only in the page <meta> is used, and an unknown name there
   for (const head of ['<meta charset="Shift_JIS">', '<meta charset=shift_jis/>', '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">']) assert.ok(decodeHtml(page(head, shiftJis), 'text/html', url).endsWith('食堂'), head);
   const utf8 = new TextEncoder().encode('食堂');
   assert.ok(decodeHtml(page('<meta charset="Shift_JIS">', utf8), 'text/html; charset=utf-8', url).endsWith('食堂'));
-  for (const head of ['<meta charset="utf8mb4">', '<meta charset="utf-16">', '<meta name="viewport" content="width=device-width">']) assert.ok(decodeHtml(page(head, utf8), 'text/html', url).endsWith('食堂'), head);
+  for (const head of ['<meta charset="utf8mb4">', '<meta charset="utf-16">', '<meta name="viewport" content="width=device-width">', '<!-- <meta charset="shift_jis"> --><meta charset="utf-8">', '<meta charset="shift_jis">']) assert.ok(decodeHtml(page(head, utf8), 'text/html', url).endsWith('食堂'), head);
 });

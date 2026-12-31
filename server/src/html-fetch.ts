@@ -1,3 +1,4 @@
+import { isAscii, isUtf8 } from 'node:buffer';
 import { lookup } from 'node:dns/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -23,6 +24,8 @@ export function decodeHtml(bytes: Uint8Array, type: string, url: string): string
 }
 // Browsers also read the charset from <meta> near the top of the page, and ignore a name they do not know.
 function metaCharset(bytes: Uint8Array): string | null {
+  // Real UTF-8 text stays UTF-8, whatever a wrong or commented-out <meta> says.
+  if (isUtf8(bytes) && !isAscii(bytes)) return null;
   const label = /<meta\b[^>]*?charset\s*=\s*["']?([^;\s"'\/>]+)/i.exec(Buffer.from(bytes.subarray(0, 1024)).toString('latin1'))?.[1];
   if (!label) return null;
   try { const name = new TextDecoder(label).encoding; return name.startsWith('utf-16') ? 'utf-8' : name; }
